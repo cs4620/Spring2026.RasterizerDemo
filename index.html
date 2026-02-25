@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<!-- Significant modification of this tutorial: https://developer.mozilla.org/en-US/docs/Web/API/WebGL_API/Tutorial/Getting_started_with_WebGL -->
+<html>
+
+<head>
+  <title>WebGL - Rasterizer 2.0 Example</title>
+</head>
+
+<body>
+
+  <select id="shapeSelect" style="font-size:16px;margin:8px;">
+    <option value="sphere" selected>Sphere</option>
+    <option value="cube">Cube</option>
+    <option value="torus">Torus</option>
+    <option value="cylinder">Cylinder</option>
+    <option value="cone">Cone</option>
+    <option value="icosphere">Icosphere</option>
+    <option value="trefoil">Trefoil Knot</option>
+  </select>
+  <br>
+  <canvas id="canv"></canvas> <!-- The only element we need. This is where we draw. -->
+
+  <script src="./vertexShader.js"></script>
+  <script src="./fragmentShader.js"></script>
+
+  <script>
+
+    //Get and setup the canvas element and drawing context
+
+    let canvas = document.querySelector("#canv")  //Get a reference to the canvas element
+    canvas.width = 640                            //Set the width the canvas element. If you skip this, it will be fuzzy
+    canvas.height = 640                           //Set the height of the canvas element.
+    let gl = canvas.getContext("webgl");          //Get the 3d context of the canvas.
+
+    //Create the matrices we will use
+
+    let projectionMatrix = new Float32Array(16);  //Create the projection matrix. We can't use [] since we need a Float32Array
+    projectionMatrix[0] = 1.0
+    projectionMatrix[5] = 1.0
+    projectionMatrix[10] = -(101/99)  // -(far+near)/(far-near)
+    projectionMatrix[14] = -(2*100/99)  // -2*(far*near)/(far-near)
+    projectionMatrix[15] = 0.0
+    projectionMatrix[11] = -1.0
+
+    let modelViewMatrix = new Float32Array(16);   //Create the model view matrix
+    // Rotate 45 degrees around X axis so we see shapes at an angle
+    let angle = Math.PI / 4; // 45 degrees
+    let cosA = Math.cos(angle), sinA = Math.sin(angle);
+    modelViewMatrix[0]  = 1.0;
+    modelViewMatrix[5]  = cosA;
+    modelViewMatrix[6]  = sinA;
+    modelViewMatrix[9]  = -sinA;
+    modelViewMatrix[10] = cosA;
+    modelViewMatrix[15] = 1.0;
+    modelViewMatrix[14] = -7;                     //Z offset so we can see the shape (negative Z = into screen)
+
+    //Shape generator functions
+
+    function generateSphere(radius, stacks, sectors) {
+      let positions = [], normals = [], uvs = [], indices = [];
+      for (let i = 0; i <= stacks; i++) {
+        let phi = Math.PI * i / stacks;
+        let sinPhi = Math.sin(phi), cosPhi = Math.cos(phi);
+        for (let j = 0; j <= sectors; j++) {
+          let theta = 2.0 * Math.PI * j / sectors;
+          let x = sinPhi * Math.cos(theta), y = cosPhi, z = sinPhi * Math.sin(theta);
+          positions.push(radius * x, radius * y, radius * z);
+          normals.push(x, y, z);
+          uvs.push(j / sectors, i / stacks);
+        }
+      }
+      for (let i = 0; i < stacks; i++) {
+        for (let j = 0; j < sectors; j++) {
+          let a = i * (sectors + 1) + j, b = a + sectors + 1;
+          indices.push(a, b, a + 1,  b, b + 1, a + 1);
+        }
+      }
+      return { positions, normals, uvs, indices };
+    }
+
+    function generateCube(size) {
+      let h = size / 2;
+      // Each face: 4 vertices, 2 triangles
+      let faceData = [
+        { n: [ 0, 0,-1], verts: [[-h,-h,-h],[h,-h,-h],[h,h,-h],[-h,h,-h]] },  // back
+        { n: [ 0, 0, 1], verts: [[-h,-h, h],[h,-h, h],[h,h, h],[-h,h, h]] },  // front
+        { n: [ 0, 1, 0], verts: [[-h, h,-h],[h, h,-h],[h,h, h],[-h,h, h]] },  // top
+        { n: [ 0,-1, 0], verts: [[-h,-h,-h],[h,-h,-h],[h,-h, h],[-h,-h, h]] },// bottom
+        { n: [ 1, 0, 0], verts: [[ h,-h,-h],[h, h,-h],[h,h, h],[h,-h, h]] },  // right
+        { n: [-1, 0, 0], verts: [[-h,-h,-h],[-h, h,-h],[-h,h, h],[-h,-h, h]] }// left
+      ];
+      let faceUVs = [[0,0],[1,0],[1,1],[0,1]];
+      let positions = [], normals = [], uvs = [], indices = [];
+      faceData.forEach((face, fi) => {
+        let base = fi * 4;
+        face.verts.forEach((v, vi) => {
+          positions.push(v[0], v[1], v[2]);
+          normals.push(face.n[0], face.n[1], face.n[2]);
+          uvs.push(faceUVs[vi][0], faceUVs[vi][1]);
+        });
+        indices.push(base, base+1, base+2,  base, base+2, base+3);
+      });
+      return { positions, normals, uvs, indices };
+    }
+
+    function generateTorus(R, r, stacks, sectors) {
+      let positions = [], normals = [], uvs = [], indices = [];
+      for (let i = 0; i <= stacks; i++) {
+        let phi = 2.0 * Math.PI * i / stacks;
+        let cosPhi = Math.cos(phi), sinPhi = Math.sin(phi);
+        for (let j = 0; j <= sectors; j++) {
+          let theta = 2.0 * Math.PI * j / sectors;
+          let cosTheta = Math.cos(theta), sinTheta = Math.sin(theta);
+          let x = (R + r * cosTheta) * cosPhi;
+          let y = r * sinTheta;
+          let z = (R + r * cosTheta) * sinPhi;
+          positions.push(x, y, z);
+          // Normal = direction from center of tube to surface
+          normals.push(cosTheta * cosPhi, sinTheta, cosTheta * sinPhi);
+          uvs.push(i / stacks, j / sectors);
+        }
+      }
+      for (let i = 0; i < stacks; i++) {
+        for (let j = 0; j < sectors; j++) {
+          let a = i * (sectors + 1) + j, b = a + sectors + 1;
+          indices.push(a, b, a + 1,  b, b + 1, a + 1);
+        }
+      }
+      return { positions, normals, uvs, indices };
+    }
+
+    function generateCylinder(radius, height, sectors) {
+      let positions = [], normals = [], uvs = [], indices = [];
+      let halfH = height / 2;
+      for (let i = 0; i <= 1; i++) {
+        let y = -halfH + i * height;
+        for (let j = 0; j <= sectors; j++) {
+          let theta = 2.0 * Math.PI * j / sectors;
+          let cx = Math.cos(theta), cz = Math.sin(theta);
+          positions.push(radius * cx, y, radius * cz);
+          normals.push(cx, 0, cz);
+          uvs.push(j / sectors, i);
+        }
+      }
+      for (let j = 0; j < sectors; j++) {
+        let a = j, b = a + sectors + 1;
+        indices.push(a, b, a + 1, b, b + 1, a + 1);
+      }
+      let topCenter = positions.length / 3;
+      positions.push(0, halfH, 0); normals.push(0, 1, 0); uvs.push(0.5, 0.5);
+      for (let j = 0; j <= sectors; j++) {
+        let theta = 2.0 * Math.PI * j / sectors;
+        positions.push(radius * Math.cos(theta), halfH, radius * Math.sin(theta));
+        normals.push(0, 1, 0);
+        uvs.push(0.5 + 0.5 * Math.cos(theta), 0.5 + 0.5 * Math.sin(theta));
+      }
+      for (let j = 0; j < sectors; j++) indices.push(topCenter, topCenter + 1 + j, topCenter + 2 + j);
+      let botCenter = positions.length / 3;
+      positions.push(0, -halfH, 0); normals.push(0, -1, 0); uvs.push(0.5, 0.5);
+      for (let j = 0; j <= sectors; j++) {
+        let theta = 2.0 * Math.PI * j / sectors;
+        positions.push(radius * Math.cos(theta), -halfH, radius * Math.sin(theta));
+        normals.push(0, -1, 0);
+        uvs.push(0.5 + 0.5 * Math.cos(theta), 0.5 + 0.5 * Math.sin(theta));
+      }
+      for (let j = 0; j < sectors; j++) indices.push(botCenter, botCenter + 2 + j, botCenter + 1 + j);
+      return { positions, normals, uvs, indices };
+    }
+
+    function generateCone(radius, height, sectors) {
+      let positions = [], normals = [], uvs = [], indices = [];
+      let halfH = height / 2;
+      let slant = Math.sqrt(radius * radius + height * height);
+      let ny = radius / slant, nr = height / slant;
+      for (let j = 0; j <= sectors; j++) {
+        let theta = 2.0 * Math.PI * j / sectors;
+        let cx = Math.cos(theta), cz = Math.sin(theta);
+        positions.push(radius * cx, -halfH, radius * cz);
+        normals.push(nr * cx, ny, nr * cz);
+        uvs.push(j / sectors, 0);
+        positions.push(0, halfH, 0);
+        normals.push(nr * cx, ny, nr * cz);
+        uvs.push(j / sectors, 1);
+      }
+      for (let j = 0; j < sectors; j++) {
+        let b = j * 2, t = b + 1, bn = b + 2;
+        indices.push(b, bn, t);
+      }
+      let botCenter = positions.length / 3;
+      positions.push(0, -halfH, 0); normals.push(0, -1, 0); uvs.push(0.5, 0.5);
+      for (let j = 0; j <= sectors; j++) {
+        let theta = 2.0 * Math.PI * j / sectors;
+        positions.push(radius * Math.cos(theta), -halfH, radius * Math.sin(theta));
+        normals.push(0, -1, 0);
+        uvs.push(0.5 + 0.5 * Math.cos(theta), 0.5 + 0.5 * Math.sin(theta));
+      }
+      for (let j = 0; j < sectors; j++) indices.push(botCenter, botCenter + 2 + j, botCenter + 1 + j);
+      return { positions, normals, uvs, indices };
+    }
+
+    function generateTrefoilKnot(radius, tubeRadius, stacks, sectors) {
+      let positions = [], normals = [], uvs = [], indices = [];
+      function knotPoint(t) {
+        return [Math.sin(t) + 2 * Math.sin(2*t), Math.cos(t) - 2 * Math.cos(2*t), -Math.sin(3*t)];
+      }
+      function knotTangent(t) {
+        let dt = 0.0001, p0 = knotPoint(t - dt), p1 = knotPoint(t + dt);
+        let d = [p1[0]-p0[0], p1[1]-p0[1], p1[2]-p0[2]];
+        let l = Math.sqrt(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);
+        return [d[0]/l, d[1]/l, d[2]/l];
+      }
+      for (let i = 0; i <= stacks; i++) {
+        let t = 2.0 * Math.PI * i / stacks;
+        let p = knotPoint(t), T = knotTangent(t);
+        let up = Math.abs(T[1]) > 0.9 ? [1,0,0] : [0,1,0];
+        let N = [up[1]*T[2]-up[2]*T[1], up[2]*T[0]-up[0]*T[2], up[0]*T[1]-up[1]*T[0]];
+        let nl = Math.sqrt(N[0]*N[0]+N[1]*N[1]+N[2]*N[2]);
+        N = [N[0]/nl, N[1]/nl, N[2]/nl];
+        let B = [T[1]*N[2]-T[2]*N[1], T[2]*N[0]-T[0]*N[2], T[0]*N[1]-T[1]*N[0]];
+        for (let j = 0; j <= sectors; j++) {
+          let theta = 2.0 * Math.PI * j / sectors;
+          let ct = Math.cos(theta), st = Math.sin(theta);
+          let nx = ct*N[0]+st*B[0], ny = ct*N[1]+st*B[1], nz = ct*N[2]+st*B[2];
+          positions.push(radius*p[0]+tubeRadius*nx, radius*p[1]+tubeRadius*ny, radius*p[2]+tubeRadius*nz);
+          normals.push(nx, ny, nz);
+          uvs.push(i / stacks, j / sectors);
+        }
+      }
+      for (let i = 0; i < stacks; i++) {
+        for (let j = 0; j < sectors; j++) {
+          let a = i*(sectors+1)+j, b = a+sectors+1;
+          indices.push(a, b, a+1, b, b+1, a+1);
+        }
+      }
+      return { positions, normals, uvs, indices };
+    }
+
+    function generateOctahedron(size) {
+      let positions = [], normals = [], uvs = [], indices = [];
+      let v = [[0,size,0],[0,-size,0],[size,0,0],[-size,0,0],[0,0,size],[0,0,-size]];
+      let faces = [[0,4,2],[0,2,5],[0,5,3],[0,3,4],[1,2,4],[1,5,2],[1,3,5],[1,4,3]];
+      faces.forEach((f, fi) => {
+        let v0=v[f[0]], v1=v[f[1]], v2=v[f[2]];
+        let e1=[v1[0]-v0[0],v1[1]-v0[1],v1[2]-v0[2]], e2=[v2[0]-v0[0],v2[1]-v0[1],v2[2]-v0[2]];
+        let n=[e1[1]*e2[2]-e1[2]*e2[1], e1[2]*e2[0]-e1[0]*e2[2], e1[0]*e2[1]-e1[1]*e2[0]];
+        let nl=Math.sqrt(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);
+        n=[n[0]/nl,n[1]/nl,n[2]/nl];
+        let base=fi*3;
+        [v0,v1,v2].forEach((vv,vi) => {
+          positions.push(vv[0],vv[1],vv[2]);
+          normals.push(n[0],n[1],n[2]);
+          uvs.push(vi===0?0.5:(vi===1?0:1), vi===0?1:0);
+        });
+        indices.push(base, base+1, base+2);
+      });
+      return { positions, normals, uvs, indices };
+    }
+
+    function generateCapsule(radius, height, stacks, sectors) {
+      let positions = [], normals = [], uvs = [], indices = [];
+      let halfH = height / 2, halfStacks = Math.floor(stacks / 2);
+      for (let i = 0; i <= halfStacks; i++) {
+        let phi = Math.PI * 0.5 * i / halfStacks;
+        let sinP = Math.sin(phi), cosP = Math.cos(phi);
+        for (let j = 0; j <= sectors; j++) {
+          let theta = 2.0 * Math.PI * j / sectors;
+          let x = sinP*Math.cos(theta), y = cosP, z = sinP*Math.sin(theta);
+          positions.push(radius*x, radius*y+halfH, radius*z);
+          normals.push(x, y, z);
+          uvs.push(j/sectors, 0.25*i/halfStacks);
+        }
+      }
+      for (let i = 0; i <= 1; i++) {
+        let y = halfH - i * height;
+        for (let j = 0; j <= sectors; j++) {
+          let theta = 2.0 * Math.PI * j / sectors;
+          let cx = Math.cos(theta), cz = Math.sin(theta);
+          positions.push(radius*cx, y, radius*cz);
+          normals.push(cx, 0, cz);
+          uvs.push(j/sectors, 0.25+0.5*i);
+        }
+      }
+      for (let i = 0; i <= halfStacks; i++) {
+        let phi = Math.PI*0.5 + Math.PI*0.5*i/halfStacks;
+        let sinP = Math.sin(phi), cosP = Math.cos(phi);
+        for (let j = 0; j <= sectors; j++) {
+          let theta = 2.0 * Math.PI * j / sectors;
+          let x = sinP*Math.cos(theta), y = cosP, z = sinP*Math.sin(theta);
+          positions.push(radius*x, radius*y-halfH, radius*z);
+          normals.push(x, y, z);
+          uvs.push(j/sectors, 0.75+0.25*i/halfStacks);
+        }
+      }
+      let totalRings = (halfStacks+1) + 2 + (halfStacks+1);
+      for (let i = 0; i < totalRings - 1; i++) {
+        for (let j = 0; j < sectors; j++) {
+          let a = i*(sectors+1)+j, b = a+sectors+1;
+          indices.push(a, b, a+1, b, b+1, a+1);
+        }
+      }
+      return { positions, normals, uvs, indices };
+    }
+
+    function generateSpring(R, r, coils, stacks, sectors) {
+      let positions = [], normals = [], uvs = [], indices = [];
+      let height = coils * r * 4;
+      for (let i = 0; i <= stacks; i++) {
+        let t = i / stacks;
+        let ang = 2.0 * Math.PI * coils * t;
+        let cx = R*Math.cos(ang), cz = R*Math.sin(ang), cy = height*(t-0.5);
+        let dang = 2.0*Math.PI*coils;
+        let tx=-R*Math.sin(ang)*dang, ty=height, tz=R*Math.cos(ang)*dang;
+        let tl=Math.sqrt(tx*tx+ty*ty+tz*tz); tx/=tl; ty/=tl; tz/=tl;
+        let up = Math.abs(ty) > 0.9 ? [1,0,0] : [0,1,0];
+        let N=[up[1]*tz-up[2]*ty, up[2]*tx-up[0]*tz, up[0]*ty-up[1]*tx];
+        let nl=Math.sqrt(N[0]*N[0]+N[1]*N[1]+N[2]*N[2]);
+        N=[N[0]/nl,N[1]/nl,N[2]/nl];
+        let B=[ty*N[2]-tz*N[1], tz*N[0]-tx*N[2], tx*N[1]-ty*N[0]];
+        for (let j = 0; j <= sectors; j++) {
+          let theta = 2.0*Math.PI*j/sectors;
+          let ct=Math.cos(theta), st=Math.sin(theta);
+          let nx=ct*N[0]+st*B[0], ny=ct*N[1]+st*B[1], nz=ct*N[2]+st*B[2];
+          positions.push(cx+r*nx, cy+r*ny, cz+r*nz);
+          normals.push(nx, ny, nz);
+          uvs.push(t, j/sectors);
+        }
+      }
+      for (let i = 0; i < stacks; i++) {
+        for (let j = 0; j < sectors; j++) {
+          let a=i*(sectors+1)+j, b=a+sectors+1;
+          indices.push(a, b, a+1, b, b+1, a+1);
+        }
+      }
+      return { positions, normals, uvs, indices };
+    }
+
+    function generateBunny(scale) {
+      let allPos=[], allNorm=[], allUV=[], allIdx=[];
+      function addEllipsoid(cx,cy,cz,rx,ry,rz,stacks,sectors) {
+        let base = allPos.length / 3;
+        for (let i=0;i<=stacks;i++) {
+          let phi=Math.PI*i/stacks, sinP=Math.sin(phi), cosP=Math.cos(phi);
+          for (let j=0;j<=sectors;j++) {
+            let theta=2.0*Math.PI*j/sectors;
+            let ux=sinP*Math.cos(theta), uy=cosP, uz=sinP*Math.sin(theta);
+            let px=cx+rx*ux, py=cy+ry*uy, pz=cz+rz*uz;
+            let nx=ux/rx, ny=uy/ry, nz=uz/rz;
+            let nl=Math.sqrt(nx*nx+ny*ny+nz*nz);
+            nx/=nl; ny/=nl; nz/=nl;
+            allPos.push(scale*px, scale*py, scale*pz);
+            allNorm.push(nx, ny, nz);
+            allUV.push(j/sectors, i/stacks);
+          }
+        }
+        for (let i=0;i<stacks;i++) {
+          for (let j=0;j<sectors;j++) {
+            let a=base+i*(sectors+1)+j, b=a+sectors+1;
+            allIdx.push(a, b, a+1, b, b+1, a+1);
+          }
+        }
+      }
+      let S=10, s=8;
+      addEllipsoid(0,0,0, 1.0,0.8,0.7, S,s);
+      addEllipsoid(0,0.85,0.55, 0.55,0.5,0.5, S,s);
+      addEllipsoid(0,0.7,0.95, 0.25,0.2,0.2, S,s);
+      addEllipsoid(-0.15,1.6,0.35, 0.1,0.45,0.07, S,s);
+      addEllipsoid(0.15,1.6,0.35, 0.1,0.45,0.07, S,s);
+      addEllipsoid(0,0.15,-0.75, 0.2,0.2,0.2, S,s);
+      addEllipsoid(-0.35,-0.65,0.35, 0.18,0.35,0.18, S,s);
+      addEllipsoid(0.35,-0.65,0.35, 0.18,0.35,0.18, S,s);
+      addEllipsoid(-0.4,-0.5,-0.3, 0.25,0.45,0.25, S,s);
+      addEllipsoid(0.4,-0.5,-0.3, 0.25,0.45,0.25, S,s);
+      addEllipsoid(-0.18,0.95,0.9, 0.07,0.07,0.05, 6,6);
+      addEllipsoid(0.18,0.95,0.9, 0.07,0.07,0.05, 6,6);
+      addEllipsoid(0,0.75,1.1, 0.06,0.05,0.04, 6,6);
+      return { positions:allPos, normals:allNorm, uvs:allUV, indices:allIdx };
+    }
+
+    function getShape(name) {
+      if (name === "sphere")     return generateSphere(3.0, 20, 20);
+      if (name === "cube")       return generateCube(4.0);
+      if (name === "torus")      return generateTorus(2.0, 0.8, 30, 30);
+      if (name === "cylinder")   return generateCylinder(2.0, 4.0, 30);
+      if (name === "cone")       return generateCone(2.0, 4.0, 30);
+      if (name === "trefoil")    return generateTrefoilKnot(0.6, 0.3, 120, 16);
+      if (name === "octahedron") return generateOctahedron(3.0);
+      if (name === "capsule")    return generateCapsule(1.5, 3.0, 20, 20);
+      if (name === "spring")     return generateSpring(1.5, 0.3, 5, 200, 12);
+      if (name === "bunny")      return generateBunny(2.5);
+    }
+
+    let currentShape = getShape("sphere");
+    let positions = currentShape.positions;
+    let normals   = currentShape.normals;
+    let uvs       = currentShape.uvs;
+    let positionIndices = currentShape.indices;
+
+    //Create a program on the GPU that has a fragment and vertex shader
+
+    let shader = gl.createProgram();                                               //Create a program that we are going to use on the GPU
+    gl.attachShader(shader, loadShader(gl, gl.VERTEX_SHADER, vertexShader));       //Assign the vertex shader code to a memory slot on the GPU
+    gl.attachShader(shader, loadShader(gl, gl.FRAGMENT_SHADER, fragmentShader));   //Assign the vertex shader code to a memory slot on the GPU
+    gl.linkProgram(shader);                                                        //Do the compiling and linking on the GPU
+    if (!gl.getProgramParameter(shader, gl.LINK_STATUS)) { throw new Error(gl.getError()); }    //Do some error checking
+    gl.useProgram(shader);                                                         //Tell the GPU that this is the program to use
+
+    // Create GPU buffers (we keep references so we can re-upload data when shape changes)
+
+    let posBuffer = gl.createBuffer();
+    let normBuffer = gl.createBuffer();
+    let uvBuffer = gl.createBuffer();
+    let indexBuffer = gl.createBuffer();
+
+    let vertexPosition = gl.getAttribLocation(shader, "aPosition");
+    let vertexNormal   = gl.getAttribLocation(shader, "aNormal");
+    let vertexUV       = gl.getAttribLocation(shader, "aUV");
+
+    function uploadBuffers() {
+      gl.bindBuffer(gl.ARRAY_BUFFER, posBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(positions), gl.STATIC_DRAW);
+      gl.vertexAttribPointer(vertexPosition, 3, gl.FLOAT, false, 0, 0);
+      gl.enableVertexAttribArray(vertexPosition);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, normBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(normals), gl.STATIC_DRAW);
+      gl.vertexAttribPointer(vertexNormal, 3, gl.FLOAT, false, 0, 0);
+      gl.enableVertexAttribArray(vertexNormal);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, uvBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(uvs), gl.STATIC_DRAW);
+      gl.vertexAttribPointer(vertexUV, 2, gl.FLOAT, false, 0, 0);
+      gl.enableVertexAttribArray(vertexUV);
+
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(positionIndices), gl.STATIC_DRAW);
+    }
+
+    uploadBuffers();  // initial upload
+
+    gl.uniformMatrix4fv(gl.getUniformLocation(shader, "uProjectionMatrix"), false, projectionMatrix);
+
+    // Switch shape when dropdown changes
+    document.getElementById("shapeSelect").addEventListener("change", function() {
+      let shape = getShape(this.value);
+      positions       = shape.positions;
+      normals         = shape.normals;
+      uvs             = shape.uvs;
+      positionIndices = shape.indices;
+      uploadBuffers();
+    });
+    
+    
+    //Function to compile the shaders
+    
+    function loadShader(gl, type, source) {
+      let shader = gl.createShader(type);   //Allocate memory for the type of shader
+      gl.shaderSource(shader, source);      //Assign the code as a string
+      gl.compileShader(shader);             //Tell the GPU to compile the shader
+      let compiled = gl.getShaderParameter(shader, gl.COMPILE_STATUS)
+      let compilationLog = gl.getShaderInfoLog(shader)
+      console.log(compiled, compilationLog)
+      return shader;
+    }
+    
+    let temp = 0
+    function render(){
+      temp += .01
+      modelViewMatrix[13] = 0*Math.sin(temp);                     //Z offset so we can see the triangle
+
+      gl.uniformMatrix4fv(gl.getUniformLocation(shader, "uModelViewMatrix"), false, modelViewMatrix);    //Create a uniform on the GPU called modelViewMatrix
+      gl.uniform1f(gl.getUniformLocation(shader, "uTime"), temp)
+      
+       gl.clearColor(0, 0, 0, 1.)
+       gl.clearDepth(1.0)
+       gl.enable(gl.DEPTH_TEST)
+       gl.depthFunc(gl.LEQUAL)
+       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      gl.drawElements(gl.TRIANGLES, positionIndices.length, gl.UNSIGNED_SHORT, 0)                            //Draw 3 vertices as distinct triangles
+      
+    }
+
+    setInterval(render, 10)
+
+  </script>
+</body>
+
+</html>
