@@ -3,34 +3,144 @@
 <html>
 
 <head>
-  <title>WebGL - Rasterizer 2.0 Example</title>
+  <title>GLSL Shader Playground</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #1a1a2e; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    #titleBar {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 48px; background: #16213e; padding: 0 20px;
+      border-bottom: 2px solid #0f3460;
+    }
+    #titleBar h1 {
+      color: #e2e2e2; font-size: 18px; font-weight: 600; letter-spacing: 1px;
+    }
+    #shapeSelect {
+      font-size: 14px; padding: 5px 12px; border: 1px solid #0f3460;
+      border-radius: 4px; background: #1a1a2e; color: #e2e2e2;
+      cursor: pointer; outline: none;
+    }
+    #shapeSelect:hover { border-color: #e94560; }
+    #canv { display: block; width: 100%; height: calc(100vh - 48px); }
+    #titleLeft { display: flex; align-items: center; gap: 10px; }
+    #infoBtn {
+      width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid #e2e2e2;
+      background: transparent; color: #e2e2e2; font-size: 15px; font-weight: 700;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+      font-family: Georgia, serif; transition: background 0.2s, color 0.2s;
+    }
+    #infoBtn:hover { background: #e94560; border-color: #e94560; color: #fff; }
+    #shapeLabel { color: #8a8aa0; font-size: 13px; margin-right: 6px; }
+    #infoOverlay {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6);
+      z-index: 10000; align-items: center; justify-content: center;
+    }
+    #infoOverlay.visible { display: flex; }
+    #infoDialog {
+      background: #16213e; color: #e2e2e2; border: 1px solid #0f3460;
+      border-radius: 8px; padding: 28px 32px; max-width: 520px; width: 90%;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5); font-size: 14px; line-height: 1.6;
+    }
+    #infoDialog h2 { margin: 0 0 12px; font-size: 20px; color: #e94560; }
+    #infoDialog p { margin: 0 0 10px; }
+    #infoDialog ul { margin: 6px 0 12px 20px; }
+    #infoDialog li { margin-bottom: 4px; }
+    #infoClose {
+      margin-top: 14px; padding: 6px 20px; background: #e94560; color: #fff;
+      border: none; border-radius: 4px; cursor: pointer; font-size: 14px;
+    }
+    #infoClose:hover { background: #c7304d; }
+    #gizmoCanvas {
+      position: fixed; top: 56px; right: 8px; width: 100px; height: 100px;
+      pointer-events: none; z-index: 100;
+    }
+  </style>
 </head>
 
 <body>
 
-  <select id="shapeSelect" style="font-size:16px;margin:8px;">
-    <option value="sphere" selected>Sphere</option>
-    <option value="cube">Cube</option>
-    <option value="torus">Torus</option>
-    <option value="cylinder">Cylinder</option>
-    <option value="cone">Cone</option>
-    <option value="icosphere">Icosphere</option>
-    <option value="trefoil">Trefoil Knot</option>
-  </select>
-  <br>
-  <canvas id="canv"></canvas> <!-- The only element we need. This is where we draw. -->
+  <div id="titleBar">
+    <div id="titleLeft">
+      <h1>GLSL Shader Playground</h1>
+      <button id="infoBtn" title="About this page">i</button>
+    </div>
+    <div style="display:flex;align-items:center;">
+      <span id="shapeLabel">Model:</span>
+      <select id="shapeSelect">
+        <option value="sphere" selected>Sphere</option>
+        <option value="cube">Cube</option>
+        <option value="torus">Torus</option>
+        <option value="cylinder">Cylinder</option>
+        <option value="cone">Cone</option>
+        <option value="trefoil">Trefoil Knot</option>
+        <option value="octahedron">Octahedron</option>
+        <option value="capsule">Capsule</option>
+        <option value="spring">Spring</option>
+        <option value="bunny">Bunny</option>
+      </select>
+    </div>
+  </div>
 
-  <script src="./vertexShader.js"></script>
-  <script src="./fragmentShader.js"></script>
+  <div id="infoOverlay">
+    <div id="infoDialog">
+      <h2>GLSL Shader Playground</h2>
+      <p>This is an interactive WebGL environment for learning and experimenting with GLSL fragment shaders.</p>
+      <p><strong>How to use:</strong></p>
+      <ul>
+        <li>Open <code>fragmentShader.glsl</code> in your code editor and write your own fragment shader code.</li>
+        <li>Utility functions like <code>perlinNoise()</code>, <code>fbm()</code>, and <code>voronoi()</code> are provided automatically via <code>shaderLib.glsl</code>.</li>
+        <li>Check <code>exampleShaders.glsl</code> for ready-made examples you can copy and paste.</li>
+        <li>Use the <strong>Model</strong> dropdown in the top-right to switch the 3D shape your shader is applied to.</li>
+      </ul>
+      <p>Available varyings: <code>vPosition</code>, <code>vNormal</code>, <code>vUV</code>, <code>vTime</code>.</p>
+      <button id="infoClose">Got it</button>
+    </div>
+  </div>
 
   <script>
+    document.getElementById('infoBtn').addEventListener('click', function() {
+      document.getElementById('infoOverlay').classList.add('visible');
+    });
+    document.getElementById('infoClose').addEventListener('click', function() {
+      document.getElementById('infoOverlay').classList.remove('visible');
+    });
+    document.getElementById('infoOverlay').addEventListener('click', function(e) {
+      if (e.target === this) this.classList.remove('visible');
+    });
+  </script>
+  <canvas id="canv"></canvas>
+  <canvas id="gizmoCanvas" width="100" height="100"></canvas>
+  <div id="shaderErrorBar" style="display:none;position:fixed;bottom:0;left:0;width:100%;background:#d32f2f;color:white;font-family:monospace;font-size:14px;padding:10px 16px;white-space:pre-wrap;max-height:30%;overflow-y:auto;box-sizing:border-box;z-index:9999;"></div>
+
+  <script>
+  (async function() {
+
+    // Fetch shader source code from .glsl files
+    let vertexShader = await fetch('./vertexShader.glsl').then(r => r.text());
+    let shaderLib = await fetch('./shaderLib.glsl').then(r => r.text());
+    let fragmentShaderUser = await fetch('./fragmentShader.glsl').then(r => r.text());
+    // Prepend the library so its functions are available in fragmentShader.glsl
+    let fragmentShader = shaderLib + '\n' + fragmentShaderUser;
 
     //Get and setup the canvas element and drawing context
 
     let canvas = document.querySelector("#canv")  //Get a reference to the canvas element
-    canvas.width = 640                            //Set the width the canvas element. If you skip this, it will be fuzzy
-    canvas.height = 640                           //Set the height of the canvas element.
     let gl = canvas.getContext("webgl");          //Get the 3d context of the canvas.
+    let shader = null;  // Declared early so resizeCanvas can reference it safely
+
+    function resizeCanvas() {
+      canvas.width = canvas.clientWidth;              //Match the pixel resolution to the CSS size
+      canvas.height = canvas.clientHeight;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      // Update projection matrix aspect ratio
+      let aspect = canvas.width / canvas.height;
+      projectionMatrix[0] = 1.0 / aspect;             // Scale X by 1/aspect so shapes aren't stretched
+      projectionMatrix[5] = 1.0;
+      // Re-upload projection if shader program exists
+      if (shader) {
+        gl.uniformMatrix4fv(gl.getUniformLocation(shader, "uProjectionMatrix"), false, projectionMatrix);
+      }
+    }
 
     //Create the matrices we will use
 
@@ -43,16 +153,82 @@
     projectionMatrix[11] = -1.0
 
     let modelViewMatrix = new Float32Array(16);   //Create the model view matrix
-    // Rotate 45 degrees around X axis so we see shapes at an angle
-    let angle = Math.PI / 4; // 45 degrees
-    let cosA = Math.cos(angle), sinA = Math.sin(angle);
-    modelViewMatrix[0]  = 1.0;
-    modelViewMatrix[5]  = cosA;
-    modelViewMatrix[6]  = sinA;
-    modelViewMatrix[9]  = -sinA;
-    modelViewMatrix[10] = cosA;
-    modelViewMatrix[15] = 1.0;
-    modelViewMatrix[14] = -7;                     //Z offset so we can see the shape (negative Z = into screen)
+
+    // Orbit camera parameters
+    let orbitAzimuth   = 0.0;              // horizontal angle (radians)
+    let orbitElevation = Math.PI / 4;      // vertical angle — start at 45°
+    let orbitDistance   = 7.0;             // distance from origin
+
+    function buildModelViewMatrix() {
+      // ModelView = Translate(0,0,-dist) * RotateX(elev) * RotateY(azim)
+      let ca = Math.cos(orbitAzimuth),  sa = Math.sin(orbitAzimuth);
+      let ce = Math.cos(orbitElevation), se = Math.sin(orbitElevation);
+
+      // Column-major: R = Rx(elev) * Ry(azim)
+      //  Ry:        ca  0  sa       Rx:  1   0    0
+      //              0  1   0            0  ce  -se
+      //            -sa  0  ca            0  se   ce
+      // Combined R = Rx * Ry (apply Ry first, then Rx):
+      //   col0: ( ca,       se*sa,  -ce*sa )
+      //   col1: ( 0,        ce,      se    )
+      //   col2: ( sa,      -se*ca,   ce*ca )
+      modelViewMatrix[0]  = ca;
+      modelViewMatrix[1]  = se * sa;
+      modelViewMatrix[2]  = -ce * sa;
+      modelViewMatrix[3]  = 0;
+
+      modelViewMatrix[4]  = 0;
+      modelViewMatrix[5]  = ce;
+      modelViewMatrix[6]  = se;
+      modelViewMatrix[7]  = 0;
+
+      modelViewMatrix[8]  = sa;
+      modelViewMatrix[9]  = -se * ca;
+      modelViewMatrix[10] = ce * ca;
+      modelViewMatrix[11] = 0;
+
+      // Translation: eye is at (0, 0, dist) in camera space → translate Z by -dist
+      modelViewMatrix[12] = 0;
+      modelViewMatrix[13] = 0;
+      modelViewMatrix[14] = -orbitDistance;
+      modelViewMatrix[15] = 1;
+    }
+
+    buildModelViewMatrix();  // set initial matrix
+
+    // --- Mouse orbit controls ---
+    let isDragging = false;
+    let lastMouseX = 0, lastMouseY = 0;
+
+    canvas.addEventListener('mousedown', function(e) {
+      isDragging = true;
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+    });
+    window.addEventListener('mouseup', function() { isDragging = false; });
+    window.addEventListener('mousemove', function(e) {
+      if (!isDragging) return;
+      let dx = e.clientX - lastMouseX;
+      let dy = e.clientY - lastMouseY;
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+      orbitAzimuth   += dx * 0.005;
+      orbitElevation += dy * 0.005;
+      // Clamp elevation to avoid flipping
+      orbitElevation = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, orbitElevation));
+      buildModelViewMatrix();
+    });
+
+    // --- Scroll wheel zoom ---
+    canvas.addEventListener('wheel', function(e) {
+      e.preventDefault();
+      orbitDistance += e.deltaY * 0.01;
+      orbitDistance = Math.max(4.0, Math.min(50, orbitDistance));  // clamp
+      buildModelViewMatrix();
+    }, { passive: false });
+
+    resizeCanvas();  // Initial sizing (sets viewport + corrects aspect in projectionMatrix)
+    window.addEventListener('resize', resizeCanvas);
 
     //Shape generator functions
 
@@ -397,7 +573,7 @@
 
     //Create a program on the GPU that has a fragment and vertex shader
 
-    let shader = gl.createProgram();                                               //Create a program that we are going to use on the GPU
+    shader = gl.createProgram();                                                   //Create a program that we are going to use on the GPU
     gl.attachShader(shader, loadShader(gl, gl.VERTEX_SHADER, vertexShader));       //Assign the vertex shader code to a memory slot on the GPU
     gl.attachShader(shader, loadShader(gl, gl.FRAGMENT_SHADER, fragmentShader));   //Assign the vertex shader code to a memory slot on the GPU
     gl.linkProgram(shader);                                                        //Do the compiling and linking on the GPU
@@ -459,15 +635,78 @@
       let compiled = gl.getShaderParameter(shader, gl.COMPILE_STATUS)
       let compilationLog = gl.getShaderInfoLog(shader)
       console.log(compiled, compilationLog)
+      if (!compiled) {
+        let errorBar = document.getElementById('shaderErrorBar');
+        let shaderType = (type === gl.VERTEX_SHADER) ? 'VERTEX' : 'FRAGMENT';
+        errorBar.textContent += shaderType + ' SHADER ERROR:\n' + compilationLog + '\n';
+        errorBar.style.display = 'block';
+      }
       return shader;
     }
     
+    // --- Axis gizmo (2D canvas overlay) ---
+    let gizmoCanvas = document.getElementById('gizmoCanvas');
+    let gctx = gizmoCanvas.getContext('2d');
+
+    function drawGizmo() {
+      let w = gizmoCanvas.width, h = gizmoCanvas.height;
+      let cx = w / 2, cy = h / 2;
+      let len = 36;  // axis length in pixels
+
+      gctx.clearRect(0, 0, w, h);
+
+      // Compute rotated axis directions using the camera rotation (same as modelView upper-left 3x3)
+      let ca = Math.cos(orbitAzimuth),  sa = Math.sin(orbitAzimuth);
+      let ce = Math.cos(orbitElevation), se = Math.sin(orbitElevation);
+
+      // Each world axis projected into screen space (right = +X screen, down = +Y screen)
+      // R = Rx(elev) * Ry(azim), negate Y because canvas Y points down
+      let axes = [
+        { label: 'X', color: '#e94560', sx:  ca,        sy: -se * sa  },   // world X
+        { label: 'Y', color: '#2ecc71', sx:  0,         sy: -ce       },   // world Y
+        { label: 'Z', color: '#3498db', sx:  sa,        sy:  se * ca  },   // world Z
+      ];
+
+      // Sort by depth (draw farthest first) — depth component is row2 of rotation
+      axes.forEach(a => { a.depth = -(-ce * a.sx + se * a.sy); }); // rough z
+      // Actually compute proper depth: row2 = (-ce*sa, se, ce*ca)
+      axes[0].depth = -ce * sa;  // X axis depth
+      axes[1].depth = se;        // Y axis depth
+      axes[2].depth = ce * ca;   // Z axis depth
+      axes.sort((a, b) => a.depth - b.depth);
+
+      axes.forEach(a => {
+        let ex = cx + a.sx * len;
+        let ey = cy + a.sy * len;  // screen Y increases downward
+
+        // Line
+        gctx.beginPath();
+        gctx.moveTo(cx, cy);
+        gctx.lineTo(ex, ey);
+        gctx.strokeStyle = a.color;
+        gctx.lineWidth = 2.5;
+        gctx.stroke();
+
+        // Arrowhead circle
+        gctx.beginPath();
+        gctx.arc(ex, ey, 6, 0, Math.PI * 2);
+        gctx.fillStyle = a.color;
+        gctx.fill();
+
+        // Label
+        gctx.fillStyle = '#fff';
+        gctx.font = 'bold 10px sans-serif';
+        gctx.textAlign = 'center';
+        gctx.textBaseline = 'middle';
+        gctx.fillText(a.label, ex, ey);
+      });
+    }
+
     let temp = 0
     function render(){
       temp += .01
-      modelViewMatrix[13] = 0*Math.sin(temp);                     //Z offset so we can see the triangle
 
-      gl.uniformMatrix4fv(gl.getUniformLocation(shader, "uModelViewMatrix"), false, modelViewMatrix);    //Create a uniform on the GPU called modelViewMatrix
+      gl.uniformMatrix4fv(gl.getUniformLocation(shader, "uModelViewMatrix"), false, modelViewMatrix);    //Upload the model-view matrix
       gl.uniform1f(gl.getUniformLocation(shader, "uTime"), temp)
       
        gl.clearColor(0, 0, 0, 1.)
@@ -476,11 +715,13 @@
        gl.depthFunc(gl.LEQUAL)
        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
       gl.drawElements(gl.TRIANGLES, positionIndices.length, gl.UNSIGNED_SHORT, 0)                            //Draw 3 vertices as distinct triangles
-      
+
+      drawGizmo();  // update axis gizmo overlay
     }
 
     setInterval(render, 10)
 
+  })(); // end async IIFE
   </script>
 </body>
 
